@@ -1,0 +1,269 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Cún Truc Lam 3D</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Baloo+2:wght@600;800&display=swap" rel="stylesheet">
+<style>
+/* VOICE: tender, playful, like a plush toy on a shelf
+   IDEA: the plush dog is knitted from thousands of tiny "Truc Lam" words
+   PICTURE: a 3D white pup made of word-sprites, floating words drifting around it
+   COLOUR and TYPE: warm sand room, white fur, pink ears, houndstooth blue; Baloo 2
+   LAYOUT: full-screen 3D scene, name top-left, one control pill at the bottom */
+:root{color-scheme:light dark;--bg:light-dark(#f1d6bf,#1d1420);--bg2:light-dark(#e6bfa0,#2c1b33);--ink:light-dark(#6b3f2a,#f3c3d8);--card:light-dark(#fff8f2d9,#2a1d2fd9);--bd:light-dark(#efc3d4,#5a3a69);--acc:#ff6fa5}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%;margin:0}
+body{background:radial-gradient(120% 90% at 50% 35%,var(--bg) 40%,var(--bg2));color:var(--ink);font:16px/1.5 "Baloo 2",ui-rounded,"Segoe UI",system-ui,sans-serif;overflow:hidden;touch-action:none;-webkit-user-select:none;user-select:none}
+#c{position:fixed;inset:0;width:100%;height:100%;display:block;cursor:grab}
+#c.drag{cursor:grabbing}
+.title{position:fixed;left:max(5vw,18px);top:calc(14px + env(safe-area-inset-top,0px));pointer-events:none}
+.title h1{margin:0;font-size:clamp(34px,6vw,52px);line-height:1.05;font-weight:800;letter-spacing:.5px}
+.title p{margin:4px 0 0;font-size:15px;opacity:.75;max-width:30ch}
+.bar{position:fixed;left:50%;bottom:calc(16px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);display:flex;gap:8px;align-items:center;background:var(--card);border:1px solid var(--bd);padding:6px 8px 6px 16px;border-radius:999px;backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);max-width:calc(100vw - 24px)}
+.bar label{font-size:14px;white-space:nowrap}
+.bar input{width:clamp(90px,28vw,220px);accent-color:var(--acc);height:44px}
+.bar button{min-height:44px;border:1px solid var(--bd);background:transparent;color:var(--ink);border-radius:999px;padding:0 14px;font:600 15px "Baloo 2",system-ui,sans-serif;cursor:pointer;white-space:nowrap}
+.bar button[aria-pressed=true]{background:var(--acc);border-color:var(--acc);color:#fff}
+.bar button:focus-visible,.bar input:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+.err{position:fixed;inset:auto 0 50% 0;text-align:center;font-size:18px;display:none}
+@media(max-width:600px){.bar label{display:none}.bar{padding-left:10px}.title p{font-size:14px}}
+</style>
+</head>
+<body>
+<canvas id="c" aria-label="Chú cún 3D được ghép từ hàng nghìn chữ Truc Lam"></canvas>
+<div class="title"><h1>Truc Lam</h1><p>Kéo để xoay, cuộn hoặc chụm hai ngón để phóng to, chạm đúp để tung chữ.</p></div>
+<div class="bar">
+  <label for="z">Phóng to</label>
+  <input id="z" type="range" min="0" max="100" value="0" aria-label="Phóng to">
+  <button id="burst" type="button">Tung chữ</button>
+  <button id="spin" type="button" aria-pressed="true">Tự xoay</button>
+</div>
+<div class="err" id="err">Trình duyệt này chưa hỗ trợ WebGL nên không vẽ được cún 3D.</div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+{
+const TXT='Truc Lam';
+const cv=document.getElementById('c');
+if(!window.THREE){document.getElementById('err').style.display='block';}
+else start();
+
+async function start(){
+  try{await Promise.race([document.fonts.load('800 80px "Baloo 2"'),new Promise(r=>setTimeout(r,1500))]);}catch(e){}
+  let renderer;
+  try{renderer=new THREE.WebGLRenderer({canvas:cv,antialias:true,alpha:true});}
+  catch(e){document.getElementById('err').style.display='block';return;}
+  renderer.setPixelRatio(Math.min(2,devicePixelRatio||1));
+  const scene=new THREE.Scene();
+  const FOV=40;
+  const camera=new THREE.PerspectiveCamera(FOV,1,.05,100);
+
+  // ---- word texture: R channel = fill (1) vs outline (0.55), A = coverage
+  function wordTex(){
+    const c=document.createElement('canvas');c.width=c.height=256;
+    const g=c.getContext('2d');
+    g.font='800 70px "Baloo 2",ui-rounded,system-ui,sans-serif';
+    const w=g.measureText(TXT).width;const s=232/w;
+    g.translate(128,134);g.scale(s,s);
+    g.textAlign='center';g.textBaseline='middle';g.lineJoin='round';
+    g.strokeStyle='rgb(140,140,140)';g.lineWidth=9;g.strokeText(TXT,0,0);
+    g.fillStyle='#fff';g.fillText(TXT,0,0);
+    const t=new THREE.CanvasTexture(c);t.minFilter=THREE.LinearMipmapLinearFilter;t.anisotropy=4;return t;
+  }
+  const tex=wordTex();
+  const uni={uTex:{value:tex},uScale:{value:500},uTime:{value:0},uBurst:{value:0}};
+
+  const dogMat=new THREE.ShaderMaterial({uniforms:uni,
+    vertexShader:`attribute vec3 aCol;attribute vec3 aRnd;attribute float aSz;
+      uniform float uScale,uTime,uBurst;varying vec3 vC;
+      void main(){
+        vec3 p=position+aRnd*uBurst*4.0+normal*0.012*sin(uTime*2.2+aRnd.x*30.0);
+        vec4 mv=modelViewMatrix*vec4(p,1.0);
+        vec3 n=normalize(normalMatrix*normal);
+        float d=max(dot(n,normalize(vec3(0.45,0.75,0.55))),0.0);
+        float rim=pow(1.0-max(n.z,0.0),3.0);
+        vC=aCol*(0.74+0.36*d)+vec3(1.0,0.85,0.9)*rim*0.08;
+        gl_PointSize=aSz*uScale/-mv.z;
+        gl_Position=projectionMatrix*mv;}`,
+    fragmentShader:`uniform sampler2D uTex;varying vec3 vC;
+      void main(){vec4 t=texture2D(uTex,vec2(gl_PointCoord.x,1.0-gl_PointCoord.y));
+        if(t.a<0.45)discard;gl_FragColor=vec4(min(vC*mix(0.8,1.0,t.r),1.0),1.0);}`});
+
+  // ---- sampling helpers
+  const R=Math.random;
+  const C=h=>{const n=parseInt(h.slice(1),16);return[(n>>16)/255,(n>>8&255)/255,(n&255)/255]};
+  const WHITE=()=>{const k=R();return[1-k*.05,1-k*.08,1-k*.11]};
+  const PINK=C('#ffadbf'),PINK2=C('#ff8fa8'),BLACK=C('#1b1b22'),BROWN=C('#6b5a4c');
+  const HT=[C('#5f87bd'),C('#e8d0a6'),C('#b7cdea'),C('#8fb3de')];
+  function dir(){let x,y,z,l;do{x=R()*2-1;y=R()*2-1;z=R()*2-1;l=x*x+y*y+z*z}while(l>1||l<1e-4);l=Math.sqrt(l);return[x/l,y/l,z/l]}
+  function inside(p,e){const a=(p[0]-e.c[0])/e.r[0],b=(p[1]-e.c[1])/e.r[1],c=(p[2]-e.c[2])/e.r[2];return a*a+b*b+c*c<.94}
+
+  function build(parts,pivot){
+    const P=[],N=[],Col=[],Rn=[],S=[];
+    const solids=parts.filter(q=>q.t==='e'&&q.solid);
+    const push=(p,n,col,sz)=>{P.push(p[0]-pivot[0],p[1]-pivot[1],p[2]-pivot[2]);N.push(...n);Col.push(...col);const d=dir();Rn.push(d[0]*(.5+R()),d[1]*(.5+R())+.4,d[2]*(.5+R()));S.push(sz*(.82+R()*.36))};
+    for(const q of parts){
+      let made=0,tries=0;
+      while(made<q.n&&tries<q.n*8){tries++;
+        let p,n,extra;
+        if(q.t==='e'){const u=dir();p=[q.c[0]+u[0]*q.r[0],q.c[1]+u[1]*q.r[1],q.c[2]+u[2]*q.r[2]];
+          n=[u[0]/q.r[0],u[1]/q.r[1],u[2]/q.r[2]];const l=Math.hypot(...n);n=n.map(v=>v/l);
+          if(q.solid&&solids.some(o=>o!==q&&inside(p,o)))continue;
+          if(q.cut&&q.cut(p,n))continue;}
+        else{const s=q.gen();p=s[0];n=s[1];extra=s[2];}
+        const col=q.col?q.col(p,n,extra):WHITE();
+        if(!col)continue;
+        if(col.off){p=[p[0]+n[0]*col.off,p[1]+n[1]*col.off,p[2]+n[2]*col.off]}
+        push(p,n,col.c||col,q.sz||.2);made++;}
+    }
+    const g=new THREE.BufferGeometry();
+    g.setAttribute('position',new THREE.Float32BufferAttribute(P,3));
+    g.setAttribute('normal',new THREE.Float32BufferAttribute(N,3));
+    g.setAttribute('aCol',new THREE.Float32BufferAttribute(Col,3));
+    g.setAttribute('aRnd',new THREE.Float32BufferAttribute(Rn,3));
+    g.setAttribute('aSz',new THREE.Float32BufferAttribute(S,1));
+    const pts=new THREE.Points(g,dogMat);pts.frustumCulled=false;return pts;
+  }
+
+  // ---- ear: flattened cone, pink inside facing forward
+  function ear(side){
+    return{t:'g',n:650,sz:.17,gen(){
+      const t=1-Math.sqrt(R()),a=R()*Math.PI*2,rx=.34*(1-t),rz=.15*(1-t);
+      let x=Math.cos(a)*rx,y=t*.88,z=Math.sin(a)*rz;
+      const tilt=-side*.2,ct=Math.cos(tilt),st=Math.sin(tilt);
+      const X=x*ct-y*st,Y=x*st+y*ct;
+      const n=[Math.cos(a)/.34,.25,Math.sin(a)/.15],l=Math.hypot(...n);
+      return[[side*.5+X,2.02+Y,.02+z],n.map(v=>v/l),{t,a}]},
+      col(p,n,e){const s=Math.sin(e.a),c=Math.abs(Math.cos(e.a));
+        if(s>.25&&c<.72&&e.t<.82)return c<.4&&e.t<.6?PINK2:PINK;return WHITE()}};
+  }
+  // head is centred at (0,1.55,0.1)
+  const cheek=(p,sx)=>Math.hypot(p[0]-sx*.55,p[1]-1.4,(p[2]-.68)*.7)<.17;
+  const headParts=[
+    {t:'e',solid:1,c:[0,1.55,.1],r:[.95,.82,.86],n:3200,col:p=>cheek(p,1)||cheek(p,-1)?[1,.76,.82]:WHITE()},
+    {t:'e',solid:1,c:[0,1.36,.72],r:[.44,.3,.42],n:700},
+    ear(-1),ear(1),
+    {t:'e',c:[.34,1.72,.9],r:[.085,.09,.06],n:160,sz:.05,col:()=>BLACK},
+    {t:'e',c:[-.34,1.72,.9],r:[.085,.09,.06],n:160,sz:.05,col:()=>BLACK},
+    {t:'e',c:[0,1.45,1.12],r:[.21,.15,.12],n:520,sz:.07,col:(p)=>p[0]<-.04&&p[1]>1.5&&p[2]>1.17?[.75,.75,.8]:BLACK},
+    {t:'g',n:90,sz:.07,gen(){const s=R()*2-1,x=s*.17,y=1.28-.05*Math.sin(Math.abs(s)*Math.PI);
+      const z=.72+.42*Math.sqrt(Math.max(0,1-(x/.44)**2-((y-1.36)/.3)**2))+.02;return[[x,y,z],[0,0,1]]},col:()=>BROWN},
+    {t:'g',n:260,sz:.09,gen(){const u=R()-.5,v=R()-.5,f=R()<.5?1:-1;
+      return[[1.0+u*.3,2.05+v*.4,.22+f*.02],[0,0,f],{u,v}]},
+      col(p,n,e){if(Math.hypot(e.u,e.v*.8+.05)<.11)return C('#ffe4a8');return C('#8f7cd8')}}
+  ];
+  const bodyCut=p=>p[1]>1.18;
+  const bodyParts=[
+    {t:'e',solid:1,c:[0,.45,-.1],r:[.78,.88,.72],n:2600,cut:bodyCut,col(p,n){
+      const y=p[1];
+      const tri=n[2]>0&&y>.32&&y<.86&&Math.abs(p[0])<(y-.32)*.95;
+      if(tri||(y>.8&&y<1.08)){const a=Math.atan2(p[0],p[2]);
+        const k=(Math.floor(a*9+20)+Math.floor(y*16))%3;return{c:HT[k],off:.035}}
+      return WHITE()}},
+    {t:'g',n:900,sz:.15,gen(){const a=R()*Math.PI*2,y=.84+R()*.24,s=1.04+(1.08-y)*.25;
+      return[[Math.sin(a)*.69*s,y,Math.cos(a)*.64*s-.02],[Math.sin(a),.1,Math.cos(a)],{a,y}]},
+      col(p,n,e){const k=(Math.floor(e.a*9+20)+Math.floor(e.y*16))%3;return HT[k]}},
+    {t:'e',solid:1,c:[.3,-.12,.38],r:[.24,.52,.24],n:520},
+    {t:'e',solid:1,c:[-.3,-.12,.38],r:[.24,.52,.24],n:520},
+    {t:'e',solid:1,c:[.3,-.58,.5],r:[.26,.15,.32],n:340},
+    {t:'e',solid:1,c:[-.3,-.58,.5],r:[.26,.15,.32],n:340},
+    {t:'e',solid:1,c:[.6,-.32,-.18],r:[.3,.36,.48],n:520},
+    {t:'e',solid:1,c:[-.6,-.32,-.18],r:[.3,.36,.48],n:520}
+  ];
+  const tailParts=[{t:'e',c:[.1,.12,-.2],r:[.24,.26,.24],n:380}];
+
+  const dog=new THREE.Group();scene.add(dog);
+  const body=build(bodyParts,[0,0,0]);dog.add(body);
+  const headPivot=new THREE.Group();headPivot.position.set(0,1.0,0);dog.add(headPivot);
+  headPivot.add(build(headParts,[0,1.0,0]));
+  const tailPivot=new THREE.Group();tailPivot.position.set(.3,.15,-.75);dog.add(tailPivot);
+  tailPivot.add(build(tailParts,[0,0,0]));
+  dog.position.y=-.35;
+
+  // ---- soft floor shadow
+  {const c=document.createElement('canvas');c.width=c.height=128;const g=c.getContext('2d');
+    const gr=g.createRadialGradient(64,64,4,64,64,64);gr.addColorStop(0,'rgba(80,40,30,.32)');gr.addColorStop(1,'rgba(80,40,30,0)');
+    g.fillStyle=gr;g.fillRect(0,0,128,128);
+    const m=new THREE.Mesh(new THREE.PlaneGeometry(3.4,2.6),new THREE.MeshBasicMaterial({map:new THREE.CanvasTexture(c),transparent:true,depthWrite:false}));
+    m.rotation.x=-Math.PI/2;m.position.y=-1.08;scene.add(m);}
+
+  // ---- floating "Truc Lam" words around the pup
+  const FLOAT=window.innerWidth<600?150:240;
+  const fp=[],fc=[],fs=[];
+  const pal=['#ff6fa5','#8fb3de','#8f7cd8','#ffb0bf','#5f87bd','#ffffff','#e8a66f'].map(C);
+  for(let i=0;i<FLOAT;i++){const d=dir(),r=4+R()*9;fp.push(d[0]*r,d[1]*r*.7+.6,d[2]*r);fc.push(...pal[i%pal.length]);fs.push(.3+R()*.45)}
+  const fg=new THREE.BufferGeometry();
+  fg.setAttribute('position',new THREE.Float32BufferAttribute(fp,3));
+  fg.setAttribute('aCol',new THREE.Float32BufferAttribute(fc,3));
+  fg.setAttribute('aSz',new THREE.Float32BufferAttribute(fs,1));
+  const floatMat=new THREE.ShaderMaterial({uniforms:uni,transparent:true,depthWrite:false,
+    vertexShader:`attribute vec3 aCol;attribute float aSz;uniform float uScale,uTime;varying vec3 vC;varying float vA;
+      void main(){vec3 p=position;p.y+=sin(uTime*.6+position.x*1.7)*.25;
+        vec4 mv=modelViewMatrix*vec4(p,1.0);vC=aCol;vA=clamp((-mv.z-2.0)/4.0,0.0,1.0)*0.6;
+        gl_PointSize=aSz*uScale/-mv.z;gl_Position=projectionMatrix*mv;}`,
+    fragmentShader:`uniform sampler2D uTex;varying vec3 vC;varying float vA;
+      void main(){vec4 t=texture2D(uTex,vec2(gl_PointCoord.x,1.0-gl_PointCoord.y));
+        if(t.a<0.08)discard;gl_FragColor=vec4(vC*mix(0.75,1.0,t.r),t.a*vA);}`});
+  const floaters=new THREE.Points(fg,floatMat);floaters.frustumCulled=false;scene.add(floaters);
+
+  // ---- sizing
+  function resize(){const w=innerWidth,h=innerHeight;renderer.setSize(w,h,false);camera.aspect=w/h;camera.updateProjectionMatrix();
+    uni.uScale.value=h*renderer.getPixelRatio()/(2*Math.tan(FOV*Math.PI/360));}
+  addEventListener('resize',resize);resize();
+
+  // ---- input: look-at pointer, drag to orbit, wheel/pinch/slider zoom, double tap to burst
+  const reduce=matchMedia('(prefers-reduced-motion: reduce)').matches;
+  let lookX=0,lookY=0,yaw=0,yawV=0,pitch=.08,zt=0,z=0,spin=!reduce,burstT=-9;
+  const ptrs=new Map();let pinch0=0,zAtPinch=0,lastTap=0,moved=0;
+  const zs=document.getElementById('z');
+  const setZ=v=>{zt=Math.min(1,Math.max(0,v));zs.value=Math.round(zt*100)};
+  zs.addEventListener('input',()=>setZ(zs.value/100));
+  cv.addEventListener('pointerdown',e=>{cv.setPointerCapture(e.pointerId);ptrs.set(e.pointerId,{x:e.clientX,y:e.clientY});moved=0;cv.classList.add('drag');
+    if(ptrs.size===2){const[a,b]=[...ptrs.values()];pinch0=Math.hypot(a.x-b.x,a.y-b.y);zAtPinch=zt}});
+  addEventListener('pointermove',e=>{
+    lookX=e.clientX/innerWidth*2-1;lookY=e.clientY/innerHeight*2-1;
+    const p=ptrs.get(e.pointerId);if(!p)return;
+    const dx=e.clientX-p.x,dy=e.clientY-p.y;p.x=e.clientX;p.y=e.clientY;moved+=Math.abs(dx)+Math.abs(dy);
+    if(ptrs.size===1){yawV=dx*.008;yaw+=dx*.008;pitch=Math.max(-.35,Math.min(.6,pitch+dy*.004))}
+    else if(ptrs.size===2){const[a,b]=[...ptrs.values()];const d=Math.hypot(a.x-b.x,a.y-b.y);if(pinch0)setZ(zAtPinch+Math.log(d/pinch0)*.6)}});
+  const up=e=>{if(!ptrs.has(e.pointerId))return;ptrs.delete(e.pointerId);if(ptrs.size<2)pinch0=0;if(!ptrs.size)cv.classList.remove('drag');
+    if(moved<8&&e.type==='pointerup'){const t=performance.now();if(t-lastTap<320){burst();lastTap=0}else lastTap=t}};
+  addEventListener('pointerup',up);addEventListener('pointercancel',up);
+  cv.addEventListener('wheel',e=>{e.preventDefault();setZ(zt-e.deltaY*.0012)},{passive:false});
+  function burst(){burstT=performance.now()/1000}
+  document.getElementById('burst').addEventListener('click',burst);
+  const spinB=document.getElementById('spin');spinB.setAttribute('aria-pressed',spin);
+  spinB.addEventListener('click',()=>{spin=!spin;spinB.setAttribute('aria-pressed',spin)});
+  addEventListener('keydown',e=>{if(e.target.tagName==='INPUT')return;
+    if(e.key==='ArrowLeft')yaw-=.2;if(e.key==='ArrowRight')yaw+=.2;
+    if(e.key==='+'||e.key==='=')setZ(zt+.1);if(e.key==='-')setZ(zt-.1);if(e.key===' '){e.preventDefault();burst()}});
+
+  // ---- animate
+  const tgt=new THREE.Vector3();let hy=0,hp=0,last=performance.now()/1000;
+  function frame(){
+    const t=performance.now()/1000,dt=Math.min(.05,t-last);last=t;
+    uni.uTime.value=reduce?0:t;
+    const bt=t-burstT;uni.uBurst.value=bt<0?0:bt<.35?Math.sin(bt/.35*Math.PI/2):Math.max(0,1-(bt-.35)/1.4)**3;
+    if(!ptrs.size){yaw+=yawV;yawV*=.94;if(spin)yaw+=dt*.25}
+    dog.rotation.y=yaw;
+    const breathe=reduce?1:1+.012*Math.sin(t*2.4);body.scale.set(breathe,breathe,breathe);
+    hy+=((lookX*.55)-hy)*.08;hp+=((lookY*.3)-hp)*.08;
+    headPivot.rotation.set(hp,hy,-hy*.15);
+    tailPivot.rotation.y=reduce?0:Math.sin(t*9)*.45;
+    floaters.rotation.y=t*.03;
+    z+=(zt-z)*.12;
+    const dist=8.6*Math.pow(1.6/8.6,z);
+    tgt.set(0,.35+z*.95,z*.55);
+    camera.position.set(tgt.x+Math.sin(lookX*.12)*dist*.1,tgt.y+dist*Math.sin(pitch),tgt.z+dist*Math.cos(pitch));
+    camera.lookAt(tgt);
+    renderer.render(scene,camera);requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+}
+}
+</script>
+</body>
+</html>
